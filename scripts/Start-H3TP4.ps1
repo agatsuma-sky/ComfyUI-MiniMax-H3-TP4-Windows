@@ -1,0 +1,28 @@
+[CmdletBinding()]
+param(
+    [string]$ComfyRoot = 'D:\MiniMax-H3\ComfyUI',
+    [string]$Python = 'D:\MiniMax-H3\.venv\Scripts\python.exe',
+    [switch]$SmokeTest
+)
+
+$ErrorActionPreference = 'Stop'
+$pythonExe = (Resolve-Path -LiteralPath $Python).Path
+$comfyEntry = Join-Path $ComfyRoot 'main.py'
+if (!(Test-Path -LiteralPath $comfyEntry -PathType Leaf)) { throw "ComfyUI main.py is missing from $ComfyRoot" }
+
+$env:PYTORCH_ALLOC_CONF = 'backend:native'
+$env:PYTORCH_CUDA_ALLOC_CONF = 'backend:native'
+if ($SmokeTest) {
+    Push-Location -LiteralPath (Join-Path $PSScriptRoot '..')
+    try {
+        & $pythonExe -m tests.test_tp4 --cuda
+        if ($LASTEXITCODE -ne 0) { throw "TP4 smoke test exited with $LASTEXITCODE" }
+    } finally { Pop-Location }
+    return
+}
+
+Push-Location -LiteralPath $ComfyRoot
+try {
+    & $pythonExe main.py --cuda-device all --disable-cuda-malloc --disable-comfy-compiler
+    if ($LASTEXITCODE -ne 0) { throw "ComfyUI exited with $LASTEXITCODE" }
+} finally { Pop-Location }

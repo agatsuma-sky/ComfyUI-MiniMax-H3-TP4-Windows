@@ -1,0 +1,32 @@
+# Windows TP4 开发状态
+
+## 已实现
+
+- 单进程四 CUDA stream。每张卡计算所属的 QKV、稠密 Attention、Attention 输出投影分量、FC1 和 FC2 分量。
+- 按 H3 模型实例读取 DiT 结构及 ConvRot 量化参数。按 CPU 锁页内存分发和回传，FP32 CPU SUM 回到 GPU0。
+- 节点仅替换加载实例的 DiT blocks，使用 ComfyUI 的 `patches_replace` 和 `OUTER_SAMPLE`，并在采样结束释放 GPU 上的 INT8 参数副本。
+- 支持在加载节点内指定普通两因子 LoRA。其他模块的匹配权重由 ComfyUI ModelPatcher 处理。
+
+## 验证进度
+
+- 开发机 PyTorch 2.0.0+cu118 上已运行 CPU 数值测试，覆盖 QKV 排布、标量与逐行 scale、FC1/SwiGLU/FC2、旋转组边界及 LoRA 因子轴。
+- 目标服务器待运行 `Start-H3TP4.ps1 -SmokeTest`，校验四卡 ConvRot 解量化、FP16 GEMM、SDPA 与 CPU SUM。
+- 实际 H3 checkpoint、Turbo LoRA、原工作流完整采样、视频和音频输出以及与原有 MultiGPU 插件共存均待服务器验证。当前没有实机视频验收结果。
+
+## 上游源码与许可
+
+| 项目 | 检查版本 | 参考范围 |
+| --- | --- | --- |
+| [ComfyUI](https://github.com/Comfy-Org/ComfyUI/tree/4ff9e8438fef74e5953a852e9ce22b738f0c837a) | v0.47.0 · `4ff9e843` · GPL-3.0 | H3 数据布局、ComfyUI 模型实例加载和替换接口 |
+| [comfy-kitchen](https://github.com/Comfy-Org/comfy-kitchen/tree/6022b48b7e39fdd31f0124de268a8267af46d4e0) | v0.2.42 · `6022b48b` · Apache-2.0 | ConvRot 解量化及部分旋转维数的 RMSNorm/RoPE 应用 |
+| [ComfyUI-MultiGPU-Kaggle](https://github.com/MrKK4/ComfyUI-MultiGPU-Kaggle/blob/844bbb503e7f80f8d50500f66fb6492a96f898cc/h3_tensor_parallel.py) | `844bbb50` · GPL-3.0 | 双卡 ConvRot 行列分片、CPU 交换及 FP32 残差设计 |
+| [minimax-h3-2xt4](https://github.com/chinokikiss/minimax-h3-2xt4/tree/35b830b3c68aa5da0428daf5b9e7811b41664023) | `35b830b3` · 根目录未见统一许可证 | TP2 操作符、双卡工作流及 LoRA 兼容约束 |
+| [ComfyUI-MultiGPU](https://github.com/pollockjj/ComfyUI-MultiGPU/blob/37a73feda5804045e4f39d8c640905d62a2169d1/distorch_2.py) | `37a73fed` · GPL-3.0 | DisTorch2 的权重放置和全局 ModelPatcher 修改 |
+
+插件代码依据这些接口和算法自行实现。没有纳入上述参考仓库的源码文件。
+
+## 风险与范围
+
+- FP16 GEMM 对原始量化权重先做 ConvRot 逆旋转，省去了官方动态 INT8 激活量化。采样数值会有差别，需检查固定种子的短片输出。GPU0 上保留官方 token refiner、调制及输出头，VAE 和文本编码沿用官方路径。
+- 稠密 SDPA 依赖 Windows CUDA 版 PyTorch 的 memory-efficient kernel。目标构建及实际视频长度尚待验证，复杂或长序列可能触及显存上限。首版同步执行 GPU 间交换，暂无双缓冲及计算通信重叠。
+- LoRA 内置加载路径适用普通两因子权重。稀疏 Attention 或替换同一组 DiT blocks 的节点超出当前验证范围。
