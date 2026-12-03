@@ -87,6 +87,20 @@ def swiglu(packed):
     return F.silu(gate.float()) * up.float()
 
 
+def query_chunk_attention(q, k, v, score_budget_bytes=64 << 20):
+    """Full-key attention with bounded FP32 score storage per query tile."""
+    q_rows = q.shape[-2]
+    bytes_per_query = q.shape[0] * q.shape[1] * k.shape[-2] * 4
+    chunk_rows = max(1, score_budget_bytes // bytes_per_query)
+    if chunk_rows >= q_rows:
+        return F.scaled_dot_product_attention(q, k, v)
+    result = torch.empty_like(q)
+    for start in range(0, q_rows, chunk_rows):
+        rows = slice(start, start + chunk_rows)
+        result[..., rows, :] = F.scaled_dot_product_attention(q[..., rows, :], k, v)
+    return result
+
+
 def split_lora(down, up, *, output_groups=0):
     """Shard the factor touching the same axis as the corresponding base weight."""
     if output_groups:

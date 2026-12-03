@@ -3,6 +3,7 @@
 import logging
 import threading
 import uuid
+from dataclasses import dataclass, field
 
 import torch
 import torch.nn.functional as F
@@ -14,13 +15,23 @@ import comfy_kitchen as kitchen
 from comfy_kitchen.backends.eager.quantization import DTYPE_TO_CODE
 from comfy.weight_adapter import LoRAAdapter
 
-from .tp4 import CHUNK_ROWS, WORLD_SIZE, HostExchange, split_lora, split_projection, swiglu
+from .tp4 import CHUNK_ROWS, WORLD_SIZE, HostExchange, query_chunk_attention, split_lora, split_projection, swiglu
 
 
 LOG = logging.getLogger(__name__)
 DEVICES = tuple(torch.device("cuda", rank) for rank in range(WORLD_SIZE))
 TARGETS = (("attn.qkv_proj", 3), ("attn.out_proj", 0), ("mlp.fc1", 2), ("mlp.fc2", 0))
 ROW_INPUT_SCALE = 64.0
+
+
+@dataclass
+class ActiveSample:
+    exchange: HostExchange
+    shards: list
+    block_calls: list
+    counts: list
+    qkv_events: list
+    fallback_devices: set = field(default_factory=set)
 
 
 class ReplacedProjection(torch.nn.Module):
@@ -31,8 +42,8 @@ class ReplacedProjection(torch.nn.Module):
 def lora_shards(adapter, strength, groups, shape):
     if not isinstance(adapter, LoRAAdapter):
         raise ValueError("H3 TP4 projections require standard LoRA weights")
-    up, down, alpha, mid, dora, *_ = adapter.weights
-    if mid is not None or dora is not None:
+    up, down, alpha, mid, dora, reshape = adapter.weights
+    if mid is not None or dora is not None or reshape is not None:
         raise ValueError("H3 TP4 projections support two-factor LoRA")
     down, up = down.flatten(1).float(), up.flatten(1).float()
     if (up.shape[0], down.shape[1]) != tuple(shape) or up.shape[1] != down.shape[0]:
@@ -80,6 +91,18 @@ def project(x, matrix, adapter):
     return result
 
 
+def attention_dispatch(q, k, v, fallback_devices):
+    params = torch.backends.cuda.SDPAParams(q, k, v, None, 0.0, False, False)
+    if torch.backends.cuda.can_use_efficient_attention(params):
+        with sdpa_kernel(SDPBackend.EFFICIENT_ATTENTION):
+            return F.scaled_dot_product_attention(q, k, v)
+    if q.device not in fallback_devices:
+        LOG.info("H3 TP4 using query-chunked math SDPA on %s", q.device)
+        fallback_devices.add(q.device)
+    with sdpa_kernel(SDPBackend.MATH):
+        return query_chunk_attention(q, k, v)
+
+
 class H3TensorParallel4:
     def __init__(self, blocks, adapter_patches, strength):
         self.blocks = blocks
@@ -104,42 +127,51 @@ class H3TensorParallel4:
                     )
                     comfy.model_management.free_memory(bytes_required + (2 << 30), device)
                 for projections, adapters in self.cpu_blocks:
-                    gpu_blocks.append(tuple(
-                        (tuple(p.to(device) for p in projections[rank]),
-                         tuple(None if pair is None else tuple(t.to(device) for t in pair) for pair in adapters[rank]))
-                        for rank, device in enumerate(DEVICES)
-                    ))
-                for device, stream in zip(DEVICES, streams):
-                    stream.wait_stream(torch.cuda.current_stream(device))
-                self.active = (exchange, gpu_blocks, counts, qkv_events)
+                    rank_blocks = []
+                    for rank, stream in enumerate(streams):
+                        # Shards are allocated and consumed on the same stream,
+                        # including when sampling exits with pending CUDA work.
+                        with torch.cuda.stream(stream):
+                            weights = tuple(p.to(stream.device) for p in projections[rank])
+                            loras = tuple(None if pair is None else tuple(t.to(stream.device) for t in pair)
+                                          for pair in adapters[rank])
+                            rank_blocks.append((weights, loras))
+                    gpu_blocks.append(tuple(rank_blocks))
+                active = ActiveSample(exchange, gpu_blocks, [0] * len(self.blocks), counts, qkv_events)
+                self.active = active
                 LOG.info("H3 TP4 sample %s started, DiT blocks=%d, devices=%s", sample_id, len(self.blocks), DEVICES)
                 output = executor(*args, **kwargs)
                 for stream in streams:
                     stream.synchronize()
+                forwards = active.block_calls[0]
+                if not forwards or any(calls != forwards for calls in active.block_calls[1:]):
+                    raise RuntimeError("H3 TP4 sampling did not execute every DiT block on its parallel path")
                 if not all(counts[0]) or any(rank_counts != counts[0] for rank_counts in counts[1:]):
                     raise RuntimeError("H3 TP4 sampling did not execute all four projection types on every GPU")
                 qkv_ms = [round(start.elapsed_time(stop), 3) for start, stop in qkv_events]
-                LOG.info("H3 TP4 sample %s complete, per-GPU QKV/out/FC1/FC2 calls=%s, first QKV CUDA ms=%s",
-                         sample_id, counts, qkv_ms)
+                LOG.info("H3 TP4 sample %s complete, DiT forwards=%d, per-GPU QKV/out/FC1/FC2 calls=%s, first QKV CUDA ms=%s",
+                         sample_id, forwards, counts, qkv_ms)
                 return output
             finally:
                 self.active = None
                 gpu_blocks.clear()
 
     def block(self, index, args, extra):
-        if self.active is None or args.get("attention") is not None:
+        active = self.active
+        if active is None or args.get("attention") is not None:
             raise RuntimeError("H3 TP4 requires its sampler wrapper and dense H3 attention")
         x = args["img"]
         if x.device != DEVICES[0] or x.ndim != 2:
             raise RuntimeError("H3 TP4 requires packed H3 tokens on cuda:0")
         block = self.blocks[index]
-        exchange, gpu_blocks, counts, qkv_events = self.active
-        shards = gpu_blocks[index]
+        exchange = active.exchange
+        shards = active.shards[index]
+        counts = active.counts
         segments = args["mod_segments"]
         shift_a, scale_a, gate_a, shift_m, scale_m, gate_m = block.adaln_proj(args["t_emb"])
         residual = x.float()
         h = official._mod_scale_shift(block.norm1(residual), shift_a, scale_a, segments)
-        attended = self.attention(block, shards, h, args["rope_freqs"], exchange, counts, qkv_events)
+        attended = self.attention(block, shards, h, args["rope_freqs"], active)
         outputs = self.row_stage(shards, exchange, counts, attended=attended)
         official._mod_gate(residual, gate_a, outputs, segments)
         h = official._mod_scale_shift(block.norm2(residual), shift_m, scale_m, segments)
@@ -147,10 +179,12 @@ class H3TensorParallel4:
         residual = official._mod_gate(residual, gate_m, outputs, segments)
         if index == len(self.blocks) - 1 and not torch.isfinite(residual).all().item():
             raise RuntimeError("H3 TP4 produced non-finite DiT residuals")
+        active.block_calls[index] += 1
         return {"img": residual}
 
-    def attention(self, block, shards, h, rope, exchange, counts, qkv_events):
+    def attention(self, block, shards, h, rope, active):
         attn = block.attn
+        exchange = active.exchange
         heads = attn.heads // WORLD_SIZE
         head_dim = attn.head_dim
         rope_copies = exchange.broadcast(rope.to(torch.float16))
@@ -167,14 +201,14 @@ class H3TensorParallel4:
             activations = exchange.broadcast(h[begin:end].half())
             for rank, stream in enumerate(exchange.streams):
                 with torch.cuda.stream(stream):
-                    first = counts[rank][0] == 0
+                    first = active.counts[rank][0] == 0
                     if first:
-                        qkv_events[rank][0].record(stream)
+                        active.qkv_events[rank][0].record(stream)
                     projected = project(activations[rank], matrices[rank], shards[rank][1][0])
                     if first:
-                        qkv_events[rank][1].record(stream)
+                        active.qkv_events[rank][1].record(stream)
                     packed[rank][begin:end].copy_(projected)
-                    counts[rank][0] += 1
+                    active.counts[rank][0] += 1
         del matrices
         outputs = []
         for rank, stream in enumerate(exchange.streams):
@@ -185,8 +219,7 @@ class H3TensorParallel4:
                     q, k, device_rope, q_weights[rank], k_weights[rank],
                     epsilon=attn.q_norm.eps, rot_dim=device_rope.shape[-3] * 2,
                 )
-                with sdpa_kernel(SDPBackend.EFFICIENT_ATTENTION):
-                    out = F.scaled_dot_product_attention(q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2))
+                out = attention_dispatch(q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2), active.fallback_devices)
                 outputs.append(out.transpose(1, 2).reshape(len(h), heads * head_dim))
         return outputs
 

@@ -9,7 +9,9 @@
 
 ## 验证进度
 
-- 开发机 PyTorch 2.0.0+cu118 上已运行 CPU 数值测试，覆盖 QKV 排布、标量与逐行 scale、FC1/SwiGLU/FC2、旋转组边界及 LoRA 因子轴。
+- 开发机已通过 CPU 数值测试，覆盖 QKV 排布、标量与逐行 scale、FC1/SwiGLU/FC2、旋转组边界、LoRA 因子轴及分块 Attention。
+- ComfyUI v0.47.0、PyTorch 2.15.0+cpu 和 comfy-kitchen 0.2.42 下，已用实际节点加载合成 ConvRot 和 LoRA 文件，并验证分片 DiT block 与官方块的解量化参考输出在误差阈值内。CUDA 通信由 CPU 测试替身提供。
+- 开发机 RTX 4050 上使用单张物理显卡、四个 CUDA stream 验证了锁页广播与重复归约。PowerShell 安装、更新和回滚已使用本地临时 Git 仓库跑通。
 - 目标服务器待运行 `Start-H3TP4.ps1 -SmokeTest`，校验四卡 ConvRot 解量化、FP16 GEMM、SDPA 与 CPU SUM。
 - 实际 H3 checkpoint、Turbo LoRA、原工作流完整采样、视频和音频输出以及与原有 MultiGPU 插件共存均待服务器验证。当前没有实机视频验收结果。
 
@@ -28,5 +30,5 @@
 ## 风险与范围
 
 - FP16 GEMM 对原始量化权重先做 ConvRot 逆旋转，省去了官方动态 INT8 激活量化。采样数值会有差别，需检查固定种子的短片输出。GPU0 上保留官方 token refiner、调制及输出头，VAE 和文本编码沿用官方路径。
-- 稠密 SDPA 依赖 Windows CUDA 版 PyTorch 的 memory-efficient kernel。目标构建及实际视频长度尚待验证，复杂或长序列可能触及显存上限。首版同步执行 GPU 间交换，暂无双缓冲及计算通信重叠。
+- 稠密 SDPA 优先使用 memory-efficient kernel。若目标构建或当前张量不支持该 kernel，各 GPU 仍执行自己的 Attention 头，并沿查询轴切块，保持完整的键和值。长序列可能触及显存或时间上限。首版同步执行 GPU 间交换。
 - LoRA 内置加载路径适用普通两因子权重。稀疏 Attention 或替换同一组 DiT blocks 的节点超出当前验证范围。

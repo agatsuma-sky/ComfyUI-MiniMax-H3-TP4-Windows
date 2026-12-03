@@ -10,8 +10,9 @@
 git clone --branch develop/tp4-windows https://github.com/agatsuma-sky/ComfyUI-MiniMax-H3-TP4-Windows.git
 Set-Location .\ComfyUI-MiniMax-H3-TP4-Windows
 powershell -ExecutionPolicy Bypass -File .\scripts\Deploy-H3TP4.ps1
-powershell -ExecutionPolicy Bypass -File .\scripts\Start-H3TP4.ps1 -SmokeTest
-powershell -ExecutionPolicy Bypass -File .\scripts\Start-H3TP4.ps1
+$start = 'D:\MiniMax-H3\ComfyUI\custom_nodes\ComfyUI-MiniMax-H3-TP4-Windows\scripts\Start-H3TP4.ps1'
+powershell -ExecutionPolicy Bypass -File $start -SmokeTest
+powershell -ExecutionPolicy Bypass -File $start
 ```
 
 更新时在已有源码目录重新执行 `Deploy-H3TP4.ps1`，记录它打印的 `Previous commit`。回滚与首次安装后停用分别用以下命令，执行前先停止 ComfyUI。
@@ -38,5 +39,7 @@ Move-Item -LiteralPath 'D:\MiniMax-H3\ComfyUI\custom_nodes\ComfyUI-MiniMax-H3-TP
 ```powershell
 python -m unittest discover -s tests -v
 ```
+
+将 ComfyUI v0.47.0 根目录加入 `PYTHONPATH` 后，同一命令也会运行合成 DiT block 与官方 dequantized reference 路径的对比。
 
 上游版本和已验证范围见 [PROJECT_STATUS.md](PROJECT_STATUS.md)。

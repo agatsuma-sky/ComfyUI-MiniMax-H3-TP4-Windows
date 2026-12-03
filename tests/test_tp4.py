@@ -4,7 +4,7 @@ import unittest
 import torch
 import torch.nn.functional as F
 
-from tp4 import HostExchange, split_lora, split_projection, swiglu
+from tp4 import HostExchange, query_chunk_attention, split_lora, split_projection, swiglu
 
 
 def hadamard(size):
@@ -72,13 +72,23 @@ class ProjectionTests(unittest.TestCase):
         output = sum(F.linear(F.linear(piece, a), b) for piece, (a, b) in zip(x.chunk(4, -1), split_lora(down, up)))
         torch.testing.assert_close(output, ref, atol=1e-5, rtol=1e-5)
 
+    def test_query_chunking_preserves_full_attention(self):
+        q = torch.randn(1, 12, 37, 16, generator=self.rng)
+        k = torch.randn(1, 12, 41, 16, generator=self.rng)
+        v = torch.randn(1, 12, 41, 16, generator=self.rng)
+        full = F.scaled_dot_product_attention(q, k, v)
+        shards = [query_chunk_attention(*tensors, score_budget_bytes=11000)
+                  for tensors in zip(q.chunk(4, 1), k.chunk(4, 1), v.chunk(4, 1))]
+        torch.testing.assert_close(torch.cat(shards, 1), full)
+
 
 def cuda_smoke():
     from comfy_kitchen.backends.eager.quantization import DTYPE_TO_CODE
     from torch.nn.attention import SDPBackend, sdpa_kernel
 
-    if torch.cuda.device_count() != 4 or torch.cuda.get_allocator_backend() != "native":
-        raise RuntimeError("CUDA smoke test requires four GPUs and the native allocator")
+    if (torch.cuda.device_count() != 4 or torch.cuda.get_allocator_backend() != "native"
+            or any(torch.cuda.get_device_capability(rank) != (7, 5) for rank in range(4))):
+        raise RuntimeError("CUDA smoke test requires four SM 7.5 GPUs and the native allocator")
     streams = [torch.cuda.Stream(device=i) for i in range(4)]
     exchange = HostExchange(streams)
     rng = torch.Generator().manual_seed(2026)
@@ -97,14 +107,20 @@ def cuda_smoke():
             partials.append(F.linear(copies[rank].chunk(4, dim=-1)[rank], weight))
             torch.testing.assert_close(weight.cpu().float(), reference_decode(shards[rank].weight, scales, 256), atol=2e-4, rtol=2e-3)
             qkv = torch.randn((1, 14, 109, 128), device=stream.device, dtype=torch.float16)
-            with sdpa_kernel(SDPBackend.EFFICIENT_ATTENTION):
-                attended = F.scaled_dot_product_attention(qkv, qkv, qkv)
-            reference_attended = F.scaled_dot_product_attention(qkv.cpu().float(), qkv.cpu().float(), qkv.cpu().float())
+            with sdpa_kernel(SDPBackend.MATH):
+                attended = query_chunk_attention(qkv, qkv, qkv, score_budget_bytes=1 << 16)
+            qkv_ref = qkv.cpu().float()
+            reference_attended = F.scaled_dot_product_attention(qkv_ref, qkv_ref, qkv_ref)
             torch.testing.assert_close(attended.cpu().float(), reference_attended, atol=0.004, rtol=0.004)
+            params = torch.backends.cuda.SDPAParams(qkv, qkv, qkv, None, 0.0, False, False)
+            if torch.backends.cuda.can_use_efficient_attention(params):
+                with sdpa_kernel(SDPBackend.EFFICIENT_ATTENTION):
+                    attended = F.scaled_dot_product_attention(qkv, qkv, qkv)
+                torch.testing.assert_close(attended.cpu().float(), reference_attended, atol=0.004, rtol=0.004)
     summed = exchange.sum_to_primary(partials).cpu()
     reference = F.linear(x.float(), reference_decode(q, scales, 256))
     torch.testing.assert_close(summed, reference, atol=0.02, rtol=0.02)
-    print("H3 TP4 CUDA smoke passed: ConvRot FP16 GEMM, efficient SDPA and FP32 host SUM on cuda:0-3")
+    print("H3 TP4 CUDA smoke passed: ConvRot FP16 GEMM, dense SDPA and FP32 host SUM on cuda:0-3")
 
 
 if __name__ == "__main__":
