@@ -1,5 +1,12 @@
 # Windows TP4 开发状态
 
+## 2026-12-03 续研
+
+- 目标 GPU 服务器暂不可连接，按用户要求继续源码调查和本地开发。[详细调研](TP4_RESEARCH.md) 已核对四个参考仓库的固定 commit、NCCL 平台限制、H3 的 H=5376/I=7168 不等宽结构、ConvRot 切分、INT8 激活全局 scale、LoRA/PDD 与容量风险。
+- 缩短 block 临时张量生命周期；增加各卡 shard+LoRA 存储日志，不将其作为总显存需求。
+- CPU 集成测试增加不等宽结构、1031 token 和跨分块边界覆盖。本机 Python 3.11.9 / PyTorch 2.15.0+cpu / ComfyUI v0.47.0 / Kitchen 0.2.42 下 6 项测试通过；本机 GPU 为单张 RTX 4060 Ti，本轮没有执行 CUDA 测试。
+- 新增完整合成 H3 block 四卡集成入口，启动脚本烟测会调用它，覆盖生产 HostExchange、ConvRot256、LoRA、重复采样和中断恢复。此入口以及真实 checkpoint/Turbo/视频输出仍待服务器验收。
+
 ## 已实现
 
 - 单进程四 CUDA stream。每张卡计算所属的 QKV、稠密 Attention、Attention 输出投影分量、FC1 和 FC2 分量。

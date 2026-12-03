@@ -25,6 +25,8 @@ Move-Item -LiteralPath 'D:\MiniMax-H3\ComfyUI\custom_nodes\ComfyUI-MiniMax-H3-TP
 
 启动脚本使用原生 CUDA allocator 及 `--cuda-device all --disable-cuda-malloc --disable-comfy-compiler`。禁用 Comfy 编译器用于避免跨四个 CUDA 设备的执行进入单设备分配图。
 
+`-SmokeTest` 先验证基础算子，再用合成 H3 block 运行真实四卡采样包装器、ConvRot256、分块投影、LoRA、重复采样和中断恢复；不会加载真实 H3 权重，也不代表视频验收通过。此四卡 block 测试尚待目标服务器执行。
+
 ## 工作流
 
 1. 打开可用的官方 H3 视频工作流。用 `UNETLoaderH3TensorParallel4` 替换原扩散模型加载节点，连接其 `MODEL` 输出，选择 `minimax_h3_fl2va_pruned_int8_convrot.safetensors`。
@@ -42,4 +44,4 @@ python -m unittest discover -s tests -v
 
 将 ComfyUI v0.47.0 根目录加入 `PYTHONPATH` 后，同一命令也会运行合成 DiT block 与官方 dequantized reference 路径的对比。
 
-上游版本和已验证范围见 [PROJECT_STATUS.md](PROJECT_STATUS.md)。
+上游版本和已验证范围见 [PROJECT_STATUS.md](PROJECT_STATUS.md)。完整的源码调查、H3 不等宽结构、显存/通信估算、INT8 语义差异及后续验收顺序见 [TP4_RESEARCH.md](TP4_RESEARCH.md)。

@@ -13,11 +13,18 @@ if (!(Test-Path -LiteralPath $comfyEntry -PathType Leaf)) { throw "ComfyUI main.
 $env:PYTORCH_ALLOC_CONF = 'backend:native'
 $env:PYTORCH_CUDA_ALLOC_CONF = 'backend:native'
 if ($SmokeTest) {
+    $previousPythonPath = $env:PYTHONPATH
+    $env:PYTHONPATH = if ($previousPythonPath) { "$ComfyRoot;$previousPythonPath" } else { $ComfyRoot }
     Push-Location -LiteralPath (Join-Path $PSScriptRoot '..')
     try {
         & $pythonExe -m tests.test_tp4 --cuda
         if ($LASTEXITCODE -ne 0) { throw "TP4 smoke test exited with $LASTEXITCODE" }
-    } finally { Pop-Location }
+        & $pythonExe -m tests.test_comfy_integration --cuda
+        if ($LASTEXITCODE -ne 0) { throw "TP4 H3 block integration test exited with $LASTEXITCODE" }
+    } finally {
+        Pop-Location
+        $env:PYTHONPATH = $previousPythonPath
+    }
     return
 }
 

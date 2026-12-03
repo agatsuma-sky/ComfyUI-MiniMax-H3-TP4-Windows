@@ -125,6 +125,8 @@ class H3TensorParallel4:
                         + sum(t.nbytes for pair in adapters[rank] if pair is not None for t in pair)
                         for projections, adapters in self.cpu_blocks
                     )
+                    LOG.info("H3 TP4 sample %s %s shard+LoRA storage=%.1f MiB (excludes activations, decoded weights and ComfyUI modules)",
+                             sample_id, device, bytes_required / (1 << 20))
                     comfy.model_management.free_memory(bytes_required + (2 << 30), device)
                 for projections, adapters in self.cpu_blocks:
                     rank_blocks = []
@@ -172,10 +174,14 @@ class H3TensorParallel4:
         residual = x.float()
         h = official._mod_scale_shift(block.norm1(residual), shift_a, scale_a, segments)
         attended = self.attention(block, shards, h, args["rope_freqs"], active)
+        del h
         outputs = self.row_stage(shards, exchange, counts, attended=attended)
+        del attended
         official._mod_gate(residual, gate_a, outputs, segments)
+        del outputs
         h = official._mod_scale_shift(block.norm2(residual), shift_m, scale_m, segments)
         outputs = self.row_stage(shards, exchange, counts, activation=h)
+        del h
         residual = official._mod_gate(residual, gate_m, outputs, segments)
         if index == len(self.blocks) - 1 and not torch.isfinite(residual).all().item():
             raise RuntimeError("H3 TP4 produced non-finite DiT residuals")
