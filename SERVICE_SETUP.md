@@ -54,15 +54,29 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File $start -TP4Only -ListenA
 CLI 使用 Python 标准库。`upload` 调用 `POST /upload/image`，`submit` 调用 `POST /prompt`，`status` 调用 `/queue` 和 `/history/{prompt_id}`，成功后返回 MP4 的 `/view` 链接。`submit` 只等待入队，通常应轮询状态而不是保持单个 HTTP 请求直到出片。[ComfyUI 官方路由](https://docs.comfy.org/development/comfyui-server/comms_routes)
 
 ```powershell
-$api = Join-Path $plugin 'scripts\h3_api.py'
+$python = 'D:\MiniMax-H3\.venv\Scripts\python.exe'
+$api = 'D:\MiniMax-H3\ComfyUI\custom_nodes\ComfyUI-MiniMax-H3-TP4-Windows\scripts\h3_api.py'
 $server = 'http://127.0.0.1:8188'
-$image = (& $python $api --server $server upload 'D:\path\input.png' | ConvertFrom-Json).image
-$job = & $python $api --server $server submit --image $image --prompt '微风拂动，保持镜头稳定' --frames 39 | ConvertFrom-Json
-$job.prompt_id
-& $python $api --server $server status $job.prompt_id
+
+$promptId = & {
+    foreach ($file in @($python, $api)) {
+        if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "找不到文件 $file" }
+    }
+    $path = (Read-Host '请输入服务器上已有图片的完整路径').Trim().Trim('"')
+    if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "找不到图片 $path" }
+
+    $upload = & $python $api --server $server upload $path
+    if ($LASTEXITCODE -ne 0) { throw '上传失败，未提交任务' }
+    $image = ($upload | ConvertFrom-Json).image
+    $job = & $python $api --server $server submit --image $image --prompt '微风拂动，保持镜头稳定' --frames 39
+    if ($LASTEXITCODE -ne 0) { throw '提交失败' }
+    ($job | ConvertFrom-Json).prompt_id
+}
+
+if ($promptId) { & $python $api --server $server status $promptId }
 ```
 
-将示例路径改为现有 PNG、JPEG 或 WebP 文件。也可直接传已放入 `ComfyUI\input` 的相对文件名。`status` 返回 `queued`、`running`、`success`、`error` 或 `unknown`。未知状态可能来自历史已清除或 ID 不存在。提交成功后再次执行最后一行查询；失败时按 `prompt_id` 查 ComfyUI 日志。对同一图片验收 5 秒时改 `--frames 124`。如需输出针对该图片的 API JSON，用 `workflow` 子命令替代 `submit`。
+在服务器本机运行时保持 ComfyUI 启动并监听 `127.0.0.1:8188`。如果 ComfyUI 只绑定了内网网卡，改用该网卡的实际地址。输入现有 PNG、JPEG 或 WebP 的完整路径。也可跳过上传，直接通过 `--image` 传入已放入 `ComfyUI\input` 的相对文件名。`status` 返回 `queued`、`running`、`success`、`error` 或 `unknown`。未知状态可能来自历史已清除或 ID 不存在。提交成功后再次执行最后一行查询，失败时按 `prompt_id` 查 ComfyUI 日志。对同一图片验收 5 秒时改 `--frames 124`。如需输出针对该图片的 API JSON，用 `workflow` 子命令替代 `submit`。
 
 ## 4. WorkBuddy 和通用 MCP 客户端
 
