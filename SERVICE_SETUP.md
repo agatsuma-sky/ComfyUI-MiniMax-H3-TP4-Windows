@@ -105,7 +105,9 @@ py -3.12 -m venv D:\H3-TP4\.venv
 }
 ```
 
-`upload_h3_image` 接收允许目录内的相对文件名，例如 `photo.png` 或 `batch/photo.png`，返回服务器实际接收的 `image` 文件名。把返回值传给 `submit_h3_video`，附上提示词并取得 `prompt_id`。`get_h3_video_status` 接收该 ID，任务完成时返回 MP4 URL。图片已通过 Web 或 CLI 上传时，直接使用服务器端文件名提交。仅支持云端远程 MCP URL 的客户端需要独立的 HTTPS MCP 接入与认证，ComfyUI 8188 提供的是原生 HTTP API。
+在 WorkBuddy 对话框用 `+` 或拖拽附上图片，然后说“用本条消息的图片生成视频”。`submit_h3_video` 的 `source="workbuddy"` 会转传 WorkBuddy 已保存的对话附件并入队。传附件原文件名和当前任务工作区（若可取到）。只知道工作区时，可传 `image=""`，工具会使用该工作区最近一条只有一张图的附件消息。附件需在 30 分钟内加入对话；遇到同名的不同图片时，指定当前任务工作区或重新附上唯一命名的图片。
+
+只想上传时用 `upload_h3_image` 和 `source="workbuddy"`，工具会返回服务器文件名。`source="local"` 仍可从指定图片目录上传。已在 ComfyUI `input` 内的文件用 `submit_h3_video` 的默认 `source="server"`。`get_h3_video_status` 接收 `prompt_id`，任务完成时返回 MP4 URL。仅支持云端远程 MCP URL 的客户端需要独立的 HTTPS MCP 接入与认证，ComfyUI 8188 提供的是原生 HTTP API。
 
 ## 5. 验收和回退
 
