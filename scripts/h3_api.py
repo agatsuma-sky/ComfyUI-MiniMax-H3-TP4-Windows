@@ -24,6 +24,10 @@ class Submission(TypedDict):
     number: Optional[float]
 
 
+class UploadedImage(TypedDict):
+    image: str
+
+
 class Video(TypedDict):
     filename: str
     url: str
@@ -42,6 +46,19 @@ def image_name(value):
             or PurePosixPath(value).suffix.lower() not in IMAGE_TYPES):
         raise ValueError("Use a PNG, JPEG or WebP filename inside ComfyUI input, e.g. h3/photo.png")
     return value
+
+
+def local_image_path(root, image):
+    relative = image_name(image.replace("\\", "/"))
+    root = root.expanduser().resolve()
+    if not root.is_dir():
+        raise ValueError(f"Create the MCP image folder first: {root}")
+    candidate = (root / relative).resolve()
+    if not candidate.is_relative_to(root):
+        raise ValueError("Image must resolve inside the configured MCP image folder")
+    if not candidate.is_file():
+        raise ValueError(f"Image {relative} was not found in the MCP image folder: {root}")
+    return candidate
 
 
 def build_prompt(image, prompt, width=768, height=448, frames=124, seed=1, turbo=False):

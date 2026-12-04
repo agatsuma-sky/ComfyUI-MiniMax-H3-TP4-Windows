@@ -1,9 +1,11 @@
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
-from scripts.h3_api import ComfyClient, TURBO_MODEL, WORKFLOW, build_prompt
+from scripts.h3_api import ComfyClient, TURBO_MODEL, WORKFLOW, build_prompt, local_image_path
 
 
 class H3ServiceTest(unittest.TestCase):
@@ -21,6 +23,28 @@ class H3ServiceTest(unittest.TestCase):
         for name in ("../test.png", ".. /test.png", "D:/test.png", "/test.png", "test.png [output]"):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 build_prompt(name, "Tracking shot")
+
+    def test_mcp_upload_only_accepts_files_within_the_image_folder(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp) / "allowed"
+            root.mkdir()
+            photo = root / "photo.png"
+            photo.touch()
+            (root.parent / "outside.png").touch()
+            self.assertEqual(local_image_path(root, "photo.png"), photo.resolve())
+            for name in ("../outside.png", str(root.parent / "outside.png"), "missing.png"):
+                with self.subTest(name=name), self.assertRaises(ValueError):
+                    local_image_path(root, name)
+
+    def test_mcp_upload_rejects_a_resolved_path_outside_the_image_folder(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve() / "allowed"
+            root.mkdir()
+            outside = root.parent / "outside.png"
+            outside.touch()
+            with patch.object(Path, "resolve", side_effect=[root, outside]):
+                with self.assertRaisesRegex(ValueError, "must resolve inside"):
+                    local_image_path(root, "junction/photo.png")
 
     def test_history_returns_video_link_from_the_save_node(self):
         client = ComfyClient("http://127.0.0.1:8188")

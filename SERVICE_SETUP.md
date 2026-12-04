@@ -87,7 +87,7 @@ py -3.12 -m venv D:\H3-TP4\.venv
 & 'D:\H3-TP4\.venv\Scripts\python.exe' -m pip install 'mcp==1.30.0'
 ```
 
-在桌面客户端的 MCP 自定义配置中合并下列服务器项。路径示例假设该电脑的仓库位于 `D:\H3-TP4\repo`。环境变量只含服务地址。
+在桌面客户端的 MCP 自定义配置中合并下列服务器项。示例仓库位于 `D:\H3-TP4\repo`。`H3_IMAGE_ROOT` 指定允许 MCP 上传图片的本机文件夹。省略时使用仓库下的 `artifacts/h3-input`。先创建该目录，再把允许上传的图片放进去。
 
 ```json
 {
@@ -96,17 +96,20 @@ py -3.12 -m venv D:\H3-TP4\.venv
       "type": "stdio",
       "command": "D:/H3-TP4/.venv/Scripts/python.exe",
       "args": ["D:/H3-TP4/repo/scripts/h3_mcp.py"],
-      "env": {"H3_COMFY_URL": "http://192.0.2.20:8188"}
+      "env": {
+        "H3_COMFY_URL": "http://192.0.2.20:8188",
+        "H3_IMAGE_ROOT": "D:/H3-TP4/input"
+      }
     }
   }
 }
 ```
 
-先通过 Web 或 CLI 上传图片。`submit_h3_video` 用图片相对文件名及提示词创建任务，`get_h3_video_status` 接收 `prompt_id`，任务完成时返回 MP4 URL。实际 `tools/list` 与两项工具调用需在 WorkBuddy 中确认。仅支持云端远程 MCP URL 的客户端需要独立的 HTTPS MCP 接入与认证，不能直接把 ComfyUI 的 8188 地址填作 MCP URL。
+`upload_h3_image` 接收允许目录内的相对文件名，例如 `photo.png` 或 `batch/photo.png`，返回服务器实际接收的 `image` 文件名。把返回值传给 `submit_h3_video`，附上提示词并取得 `prompt_id`。`get_h3_video_status` 接收该 ID，任务完成时返回 MP4 URL。图片已通过 Web 或 CLI 上传时，直接使用服务器端文件名提交。仅支持云端远程 MCP URL 的客户端需要独立的 HTTPS MCP 接入与认证，ComfyUI 8188 提供的是原生 HTTP API。
 
 ## 5. 验收和回退
 
 - Web 与 API 各完成一次短片，保存可播放的 MP4、工作流参数、版本和同次采样的四卡 `complete` 日志。另一台受信电脑复测 Web 和 `/system_stats`。
-- WorkBuddy 能列出两个工具，拿到 `prompt_id` 和视频 URL。Windows 防火墙规则校验允许的网段，记录端口和撤销方式。
+- WorkBuddy 能调用三个工具，先上传获得服务器文件名，再拿到 `prompt_id` 和视频 URL。Windows 防火墙规则校验允许的网段，记录端口和撤销方式。
 - 停止当前 ComfyUI 即停止此次监听。撤销内网规则用 `Remove-NetFirewallRule -Name 'H3-TP4-ComfyUI-LAN'`，再用 `-TP4Only` 回到本机回环启动。
 - 若启动出现 `libcudart.so`，确认用了 `-TP4Only` 并看到 `Skipping ComfyUI-MultiGPU`。若 `Load LoRA` 缺少 `model`，使用仓库模板或把 LoRA 直接配置在 TP4 节点。如果 OOM，先用较低分辨率及较短帧数复测。
