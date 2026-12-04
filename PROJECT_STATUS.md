@@ -1,5 +1,10 @@
 # Windows TP4 开发状态
 
+## 现场视频结果与服务接入
+
+- 现场操作者确认官方 H3 图生视频工作流与 TP4 加载器已成功出片。现场参数和完整采样日志尚未归档。
+- 仓库增加固定图生视频 API 工作流、模型下载脚本、本机 HTTP 客户端、WorkBuddy stdio MCP 适配器，以及 ComfyUI 内网监听参数。新入口需在目标服务器与另一台内网客户端复测。
+
 ## 四卡烟测反馈
 
 - 服务器上的基础 CUDA 烟测通过，合成 H3 block 的四卡日志均显示 `[4, 4, 4, 4]`。两次前向的数值断言失败，791,808 个元素中有 84 个超出原阈值。
@@ -26,8 +31,7 @@
 - ComfyUI v0.47.0、PyTorch 2.15.0+cpu 和 comfy-kitchen 0.2.42 下，已用实际节点加载合成 ConvRot 和 LoRA 文件，并验证分片 DiT block 与官方块的解量化参考输出在误差阈值内。CUDA 通信由 CPU 测试替身提供。
 - 开发机 RTX 4050 上使用单张物理显卡、四个 CUDA stream 验证了锁页广播与重复归约。PowerShell 安装、更新和回滚已使用本地临时 Git 仓库跑通。
 - 目标服务器已通过基础算子及合成 H3 block 四卡烟测。
-- Turbo LoRA、原工作流完整采样、视频和音频输出以及与原有 MultiGPU 插件共存仍待服务器验证。
-- 实际 H3 checkpoint 已加载并进入 50 层 DiT 的采样入口，四卡均分配了权重分片。首个 QKV 解量化在 `ComfyUI-MultiGPU` 的 DLPack guard 中触发 Linux `libcudart.so` 加载失败。启动脚本提供 `-TP4Only` 隔离该全局补丁，真实采样待复跑。
+- 初次真实采样在 `ComfyUI-MultiGPU` 的 DLPack guard 中触发 Linux `libcudart.so` 加载失败。`-TP4Only` 可隔离该全局补丁，现场随后出片。独立的 Turbo、音轨和旧 MultiGPU 插件同进程共存仍待确认。
 
 ## 上游源码与许可
 

@@ -3,7 +3,9 @@ param(
     [string]$ComfyRoot = 'D:\MiniMax-H3\ComfyUI',
     [string]$Python = 'D:\MiniMax-H3\.venv\Scripts\python.exe',
     [switch]$SmokeTest,
-    [switch]$TP4Only
+    [switch]$TP4Only,
+    [System.Net.IPAddress]$ListenAddress = '127.0.0.1',
+    [ValidateRange(1, 65535)][int]$Port = 8188
 )
 
 $ErrorActionPreference = 'Stop'
@@ -31,7 +33,8 @@ if ($SmokeTest) {
 
 Push-Location -LiteralPath $ComfyRoot
 try {
-    $comfyArgs = @('main.py', '--cuda-device', 'all', '--disable-cuda-malloc', '--disable-comfy-compiler')
+    $comfyArgs = @('main.py', '--cuda-device', 'all', '--disable-cuda-malloc', '--disable-comfy-compiler',
+                   '--listen', $ListenAddress.ToString(), '--port', $Port.ToString())
     if ($TP4Only) {
         $pluginName = [System.IO.DirectoryInfo]::new($PSScriptRoot).Parent.Name
         $comfyArgs += @('--disable-all-custom-nodes', '--whitelist-custom-nodes', $pluginName)

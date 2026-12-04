@@ -47,3 +47,5 @@ python -m unittest discover -s tests -v
 将 ComfyUI v0.47.0 根目录加入 `PYTHONPATH` 后，同一命令也会运行合成 DiT block 与官方 dequantized reference 路径的对比。
 
 上游版本和已验证范围见 [PROJECT_STATUS.md](PROJECT_STATUS.md)。完整的源码调查、H3 不等宽结构、显存/通信估算、INT8 语义差异及后续验收顺序见 [TP4_RESEARCH.md](TP4_RESEARCH.md)。
+
+模型下载、可导入的图生视频工作流、HTTP API、WorkBuddy MCP 和内网 Web 启动见 [服务部署指南](SERVICE_SETUP.md)。
