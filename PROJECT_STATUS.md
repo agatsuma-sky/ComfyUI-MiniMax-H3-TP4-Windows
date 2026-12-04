@@ -1,5 +1,10 @@
 # Windows TP4 开发状态
 
+## 四卡烟测反馈
+
+- 服务器上的基础 CUDA 烟测通过，合成 H3 block 的四卡日志均显示 `[4, 4, 4, 4]`。两次前向的数值断言失败，791,808 个元素中有 84 个超出原阈值。
+- 本地用相同种子和尺寸复现后，将 FC1、SwiGLU 和 FC2 保持在 FP32，Attention 仍用 FP16。本地集成测试按原阈值通过。修订版仍需四卡复跑，并验证实际 checkpoint 和视频。
+
 ## 2026-12-03 续研
 
 - 目标 GPU 服务器暂不可连接，按用户要求继续源码调查和本地开发。[详细调研](TP4_RESEARCH.md) 已核对四个参考仓库的固定 commit、NCCL 平台限制、H3 的 H=5376/I=7168 不等宽结构、ConvRot 切分、INT8 激活全局 scale、LoRA/PDD 与容量风险。
@@ -19,7 +24,7 @@
 - 开发机已通过 CPU 数值测试，覆盖 QKV 排布、标量与逐行 scale、FC1/SwiGLU/FC2、旋转组边界、LoRA 因子轴及分块 Attention。
 - ComfyUI v0.47.0、PyTorch 2.15.0+cpu 和 comfy-kitchen 0.2.42 下，已用实际节点加载合成 ConvRot 和 LoRA 文件，并验证分片 DiT block 与官方块的解量化参考输出在误差阈值内。CUDA 通信由 CPU 测试替身提供。
 - 开发机 RTX 4050 上使用单张物理显卡、四个 CUDA stream 验证了锁页广播与重复归约。PowerShell 安装、更新和回滚已使用本地临时 Git 仓库跑通。
-- 目标服务器待运行 `Start-H3TP4.ps1 -SmokeTest`，校验四卡 ConvRot 解量化、FP16 GEMM、SDPA 与 CPU SUM。
+- 目标服务器已通过基础算子烟测。待复跑修订后的四卡 H3 block 集成烟测。
 - 实际 H3 checkpoint、Turbo LoRA、原工作流完整采样、视频和音频输出以及与原有 MultiGPU 插件共存均待服务器验证。当前没有实机视频验收结果。
 
 ## 上游源码与许可
@@ -36,6 +41,6 @@
 
 ## 风险与范围
 
-- FP16 GEMM 对原始量化权重先做 ConvRot 逆旋转，省去了官方动态 INT8 激活量化。采样数值会有差别，需检查固定种子的短片输出。GPU0 上保留官方 token refiner、调制及输出头，VAE 和文本编码沿用官方路径。
+- Attention FP16 和 MLP FP32 GEMM 对原始量化权重先做 ConvRot 逆旋转，省去了官方动态 INT8 激活量化。需检查固定种子的短片输出。FP32 MLP 会增加临时显存、通信和计算开销，实测待复跑。GPU0 上保留官方 token refiner、调制及输出头，VAE 和文本编码沿用官方路径。
 - 稠密 SDPA 优先使用 memory-efficient kernel。若目标构建或当前张量不支持该 kernel，各 GPU 仍执行自己的 Attention 头，并沿查询轴切块，保持完整的键和值。长序列可能触及显存或时间上限。首版同步执行 GPU 间交换。
 - LoRA 内置加载路径适用普通两因子权重。稀疏 Attention 或替换同一组 DiT blocks 的节点超出当前验证范围。

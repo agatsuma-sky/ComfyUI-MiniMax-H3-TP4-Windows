@@ -76,9 +76,9 @@ def extract_block(block, index, adapter_patches, strength):
     return tuple(zip(*projections)), tuple(zip(*adapters))
 
 
-def decode_weight(projection):
+def decode_weight(projection, dtype=torch.float16):
     return torch.ops.comfy_kitchen.dequantize_int8_convrot_weight_dtype(
-        projection.weight, projection.scale, projection.group, DTYPE_TO_CODE[torch.float16]
+        projection.weight, projection.scale, projection.group, DTYPE_TO_CODE[dtype]
     )
 
 
@@ -233,22 +233,24 @@ class H3TensorParallel4:
         is_mlp = activation is not None
         rows = len(activation if is_mlp else attended[0])
         matrices = []
+        indices = (2, 3) if is_mlp else (1,)
+        # The two MLP projections surround a SwiGLU product that amplifies FP16 rounding.
+        dtype = torch.float32 if is_mlp else torch.float16
         for rank, stream in enumerate(exchange.streams):
             with torch.cuda.stream(stream):
-                indices = (2, 3) if is_mlp else (1,)
-                matrices.append(tuple(decode_weight(shards[rank][0][i]) for i in indices))
+                matrices.append(tuple(decode_weight(shards[rank][0][i], dtype) for i in indices))
         width = matrices[0][-1].shape[0]
         result = torch.empty((rows, width), device=DEVICES[0], dtype=torch.float32)
         for begin in range(0, rows, CHUNK_ROWS):
             end = min(begin + CHUNK_ROWS, rows)
-            activations = exchange.broadcast(activation[begin:end].half()) if is_mlp else None
+            activations = exchange.broadcast(activation[begin:end]) if is_mlp else None
             partials = []
             for rank, stream in enumerate(exchange.streams):
                 with torch.cuda.stream(stream):
                     adapters = shards[rank][1]
                     if is_mlp:
                         projected = project(activations[rank], matrices[rank][0], adapters[2])
-                        local = (swiglu(projected) / ROW_INPUT_SCALE).half()
+                        local = swiglu(projected)
                         partial = project(local, matrices[rank][1], adapters[3])
                         counts[rank][2] += 1
                         counts[rank][3] += 1
@@ -257,5 +259,8 @@ class H3TensorParallel4:
                         partial = project(local, matrices[rank][0], adapters[1])
                         counts[rank][1] += 1
                     partials.append(partial)
-            result[begin:end].copy_(exchange.sum_to_primary(partials).mul_(ROW_INPUT_SCALE))
+            summed = exchange.sum_to_primary(partials)
+            if not is_mlp:
+                summed.mul_(ROW_INPUT_SCALE)
+            result[begin:end].copy_(summed)
         return result

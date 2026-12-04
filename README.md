@@ -36,7 +36,7 @@ Move-Item -LiteralPath 'D:\MiniMax-H3\ComfyUI\custom_nodes\ComfyUI-MiniMax-H3-TP
 
 ## 实现与本地检查
 
-默认 H3 结构为 56 头、头维 128，FFN 宽 14,336。每卡负责 14 头和 3,584 个 FFN 通道。Q/K/V 以及 SwiGLU 两路各自按输出切分，Attention 输出投影及 FC2 按输入切分。INT8 ConvRot 分片保留完整旋转组及权重尺度。首版在每个 DiT block 内临时解量化为 FP16 GEMM，分片常驻 INT8，跨卡使用 CPU 锁页内存和 FP32 求和。上游调用仍负责打包、调制、残差门控、采样及解码。
+默认 H3 结构为 56 头、头维 128，FFN 宽 14,336。每卡负责 14 头和 3,584 个 FFN 通道。Q/K/V 以及 SwiGLU 两路各自按输出切分，Attention 输出投影及 FC2 按输入切分。INT8 ConvRot 分片保留完整旋转组及权重尺度。每个 DiT block 内临时解量化，Attention 投影用 FP16，FC1、SwiGLU 和 FC2 用 FP32。分片常驻 INT8，跨卡使用 CPU 锁页内存和 FP32 求和。上游调用仍负责打包、调制、残差门控、采样及解码。
 
 ```powershell
 python -m unittest discover -s tests -v

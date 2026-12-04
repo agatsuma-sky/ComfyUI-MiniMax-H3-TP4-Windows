@@ -83,7 +83,7 @@ class HostExchange:
 
 def swiglu(packed):
     gate, up = packed.chunk(2, dim=-1)
-    # FP32 intermediate protects the gated product before scaling down to FP16.
+    # Keep the gated product in FP32 for the FC2 projection.
     return F.silu(gate.float()) * up.float()
 
 

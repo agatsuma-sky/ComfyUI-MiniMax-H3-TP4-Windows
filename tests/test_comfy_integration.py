@@ -33,6 +33,13 @@ class ComfyBlockTest(unittest.TestCase):
 
     @torch.inference_mode()
     def test_dit_block_matches_dequantized_official_block(self):
+        if not self.cuda:
+            with self.subTest(case="small CPU reference"):
+                self.check_block(large=False)
+        with self.subTest(case="server smoke-test dimensions"):
+            self.check_block(large=True)
+
+    def check_block(self, large):
         import comfy.cli_args
 
         comfy.cli_args.args.cpu = not self.cuda
@@ -48,7 +55,7 @@ class ComfyBlockTest(unittest.TestCase):
         finally:
             sys.path.pop(0)
         rng = torch.Generator().manual_seed(2026)
-        width, heads, head_dim, ffn, group, rows = ((768, 8, 128, 1024, 256, 1031) if self.cuda
+        width, heads, head_dim, ffn, group, rows = ((768, 8, 128, 1024, 256, 1031) if large
                                                    else (64, 8, 16, 128, 16, 1031))
         base = model.DiTBlock(width, heads, head_dim, ffn, 32, 1e-5, 1e-5, dtype=torch.float32,
                               device="cpu", operations=comfy.ops.disable_weight_init)
@@ -58,7 +65,7 @@ class ComfyBlockTest(unittest.TestCase):
                 parameter.fill_(1.0)
             else:
                 parameter.uniform_(-0.2, 0.2, generator=rng)
-                if self.cuda:
+                if large:
                     parameter.mul_(0.25)
         block = deepcopy(base)
         patches = {}
@@ -91,17 +98,20 @@ class ComfyBlockTest(unittest.TestCase):
             block.to("cuda:0")
             x, t, rope = (tensor.to("cuda:0") for tensor in (x, t, rope))
             segments[1] = (7, rows, segments[1][2].to("cuda:0"))
-        expected = base(x.clone(), t, segments, rope)
+        forwards = 2 if large else 1
+        expected = x.clone()
+        for _ in range(forwards):
+            expected = base(expected, t, segments, rope)
+
+        def execute():
+            result = x.clone()
+            for _ in range(forwards):
+                result = tp.block(0, {"img": result, "t_emb": t, "mod_segments": segments, "rope_freqs": rope}, {})["img"]
+            self.assertEqual(tp.active.counts, [[2 * forwards] * 4] * 4)
+            self.assertEqual(tp.active.block_calls, [forwards])
+            return result
 
         if self.cuda:
-            def execute():
-                result = x.clone()
-                for _ in range(2):
-                    result = tp.block(0, {"img": result, "t_emb": t, "mod_segments": segments, "rope_freqs": rope}, {})["img"]
-                self.assertEqual(tp.active.counts, [[4, 4, 4, 4]] * 4)
-                return result
-
-            expected = base(expected, t, segments, rope)
             for _ in range(2):
                 actual = tp.sample(execute)
                 self.assertIsNone(tp.active)
@@ -119,12 +129,9 @@ class ComfyBlockTest(unittest.TestCase):
         event = SimpleNamespace(record=lambda stream: None)
         tp.active = h3.ActiveSample(CpuExchange(), [tuple(zip(*tp.cpu_blocks[0]))], [0], counts, [(event, event)] * 4)
         with patch.object(h3, "DEVICES", (torch.device("cpu"),) * 4), patch.object(torch.cuda, "stream", nullcontext):
-            actual = tp.block(0, {"img": x, "t_emb": t, "mod_segments": segments, "rope_freqs": rope}, {})["img"]
-        self.assertEqual(counts, [[2, 2, 2, 2]] * 4)
-        self.assertEqual(tp.active.block_calls, [1])
-        # FP16 projection/attention output is compared to an FP32 reference.
-        # Check both the accumulated worst-case error and the overall signal.
-        torch.testing.assert_close(actual, expected, atol=0.004, rtol=0.004)
+            actual = execute()
+        tolerance = 0.02 if large else 0.004
+        torch.testing.assert_close(actual, expected, atol=tolerance, rtol=tolerance)
         relative_rmse = (actual - expected).square().mean().sqrt() / expected.square().mean().sqrt()
         self.assertLess(relative_rmse.item(), 0.002)
 

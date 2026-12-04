@@ -6,7 +6,7 @@
 
 继续采用单进程、每卡一个计算 stream、CPU pinned memory 交换的四路张量并行。当前实现确实把 QKV、Attention heads、输出投影、FC1、FC2 的矩阵运算分给四卡，算法上符合本项目目标。Windows 无 NCCL、无 P2P 并不妨碍这个执行方式，但通信会限制可达到的加速比。
 
-当前实现属于“INT8 ConvRot 权重分片存储，逆旋转解量化后 FP16 GEMM”。它不是官方动态 INT8 激活量化执行的逐位等价实现。应先验证真实 checkpoint、Turbo 和短视频质量，再考虑保留官方 INT8 语义的优化路径。不能把双卡项目的速度按卡数线性外推。
+当前实现将 INT8 ConvRot 权重分片存储，逆旋转后按 Attention FP16、MLP FP32 计算。官方路径使用动态 INT8 激活量化，二者数值存在差异。应先验证真实 checkpoint、Turbo 和短视频质量，再考虑保留官方 INT8 语义的优化路径。
 
 ## 2. 已核对的版本与源码
 
@@ -49,9 +49,9 @@ QKV 不能把整个 21504 行简单四等分，否则 rank 获得的 Q/K/V 比�
 
 ## 5. 数值语义与后续 INT8 路线
 
-当前 `decode_weight` 使用 Kitchen 的 `dequantize_int8_convrot_weight_dtype`，再进行 FP16 GEMM。它保留 checkpoint 权重的 INT8 值、scale 和组内逆旋转；省略动态激活量化造成的舍入、裁剪及量化误差。CPU 对照对象是官方 block 加解量化 FP32 权重，不能称为“官方 INT8 block 等价”。
+当前 `decode_weight` 使用 Kitchen 的 `dequantize_int8_convrot_weight_dtype`，按投影选用 FP16 或 FP32。它保留 checkpoint 权重的 INT8 值、scale 和组内逆旋转，省略动态激活量化造成的舍入、裁剪及量化误差。CPU 对照对象是使用解量化 FP32 权重的官方 block。
 
-残差、调制和 CPU SUM 使用 FP32；SwiGLU 的 SiLU 与乘积用 FP32；out/FC2 的输入除以 64，FP16 投影之后在 FP32 乘回 64。这些措施降低溢出风险，但不能证明真实 Turbo 激活范围始终安全。最后一层残差有限值检查也不能检查色彩、时序或音频是否有效。
+残差、调制、FC1、SwiGLU、FC2 和 CPU SUM 使用 FP32。Attention 输出投影的输入除以 64，FP16 投影并归约后在 FP32 乘回 64。真实 Turbo 激活范围与视频、音频结果仍待验证。
 
 如果改为真正 INT8 激活 GEMM：QKV/FC1 在各卡拿到相同完整输入，可独立得到相同量化 scale；out/FC2 的输入已经分片，不能各自用局部最大值生成独立 scale 后直接相加 INT32 输出。需要统一每行量化 scale（如跨卡求 MAX），再按共同尺度量化和归约，或保留完整输入的官方量化路线。`optimized_tp.py/global_row_quantize` 正是在处理这个问题；移植时不能省略这一步。
 
@@ -63,7 +63,7 @@ T4 的计算路线保持 FP16/FP32。仓库里的 NVFP4 Qwen 文本编码器和 
 
 四个大投影每 block 的 INT8 权重为 `H×(4I+3F)=385351680` 字节，即 367.5 MiB。50 block 四路分片后每卡约 **4.486 GiB**，未计 scale、LoRA、CUDA context、激活和剩余官方模块。
 
-当前每次使用时临时解量化：每卡 QKV 55.125 MiB，out 18.375 MiB，FC1 73.5 MiB，FC2 36.75 MiB。MLP 同时持有两个解量化矩阵，至少 110.25 MiB。这些只是目标 FP16 张量，Kitchen eager/CUDA 后端可能有额外临时工作区。
+当前每次使用时临时解量化。每卡 QKV 55.125 MiB、out 18.375 MiB，均为 FP16。FC1 147 MiB、FC2 73.5 MiB，均为 FP32。MLP 同时持有两个解量化矩阵，合计 220.5 MiB。Kitchen 后端可能有额外临时工作区。
 
 令 packed token 数 S=16384：GPU0 一个 `[S,H]` FP32 残差为 336 MiB；每卡完整 QKV 缓冲 168 MiB；每卡 Attention 输出 56 MiB。GPU0 还持有归一化、调制、行投影结果和官方模块，因此四卡压力不会完全相等。
 
@@ -73,17 +73,17 @@ T4 的计算路线保持 FP16/FP32。仓库里的 NVFP4 Qwen 文本编码器和 
 
 ## 7. 通信量和性能上限
 
-当前每 block 两次完整输入广播、两次行投影归约。设一份 `[S,H]` 的元素数为 SH，广播源和投影 partial 为 FP16，归约结果为 FP32：
+当前每 block 两次完整输入广播、两次行投影归约。设一份 `[S,H]` 的元素数为 SH，归约结果为 FP32。
 
-- 一次广播：GPU0→CPU `2SH` 字节，加 CPU→四卡 `8SH`，合计 `10SH`。
-- 一次归约：四卡→CPU `8SH`，CPU→GPU0 `4SH`，合计 `12SH`。
-- 两个阶段共 `44SH` 字节，另加 RoPE/norm 权重广播及主机内存求和读写。
+- Attention 广播合计 `10SH` 字节，归约合计 `12SH` 字节。
+- MLP 广播合计 `20SH` 字节，归约合计 `20SH` 字节。
+- 两个阶段共 `62SH` 字节，另加 RoPE/norm 权重广播及主机内存求和读写。
 
-S=16384、H=5376 时，名义 CPU↔GPU 复制约 **3.609 GiB/block**，50 层约 **180.469 GiB/DiT forward**，未计 CFG 额外 forward。这个量还包括 GPU0 经过 CPU 再回到自己的冗余广播；PCIe 拓扑和多卡总线竞争会影响实际耗时。
+S=16384、H=5376 时，名义 CPU↔GPU 复制约 **5.086 GiB/block**，50 层约 **254.297 GiB/DiT forward**，未计 CFG 额外 forward。这个量还包括 GPU0 经过 CPU 再回到自己的冗余广播；PCIe 拓扑和多卡总线竞争会影响实际耗时。
 
 已有服务器 64 MiB/卡的 30.47 ms 通信记录发生在 GPU0 同时生成视频时，且测试负载和当前 FP16→FP32 归约不一定相同，不能据此给出整段采样耗时。
 
-四个 stream 允许排队并发，不证明计算与通信有效重叠。当前是同步基线。按当前代码，每 block 解量化所有大投影，每个 DiT forward 约产生全模型 INT8 投影权重两倍大小的 FP16 解码数据；这会消耗额外带宽和算力。性能瓶颈需分开记录解量化、GEMM、SDPA、复制、CPU SUM 和非 TP 模块。
+四个 stream 允许排队并发。当前是同步基线，每 block 解量化所有大投影。性能瓶颈需分开记录解量化、GEMM、SDPA、复制、CPU SUM 和非 TP 模块。
 
 ## 8. Attention、LoRA 与插件共存
 
