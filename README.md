@@ -49,3 +49,5 @@ python -m unittest discover -s tests -v
 上游版本和已验证范围见 [PROJECT_STATUS.md](PROJECT_STATUS.md)。完整的源码调查、H3 不等宽结构、显存/通信估算、INT8 语义差异及后续验收顺序见 [TP4_RESEARCH.md](TP4_RESEARCH.md)。
 
 模型下载、可导入的图生视频工作流、HTTP API、WorkBuddy MCP 和内网 Web 启动见 [服务部署指南](SERVICE_SETUP.md)。
+
+首次部署可从 [新手全链路部署手册](BEGINNER_DEPLOYMENT.md) 开始，按章节复制终端命令，并参照实际调试记录恢复失败步骤。
