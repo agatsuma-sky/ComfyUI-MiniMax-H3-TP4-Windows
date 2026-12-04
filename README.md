@@ -25,7 +25,7 @@ Move-Item -LiteralPath 'D:\MiniMax-H3\ComfyUI\custom_nodes\ComfyUI-MiniMax-H3-TP
 
 启动脚本使用原生 CUDA allocator 及 `--cuda-device all --disable-cuda-malloc --disable-comfy-compiler`。禁用 Comfy 编译器用于避免跨四个 CUDA 设备的执行进入单设备分配图。
 
-`-SmokeTest` 先验证基础算子，再用合成 H3 block 运行真实四卡采样包装器、ConvRot256、分块投影、LoRA、重复采样和中断恢复；不会加载真实 H3 权重，也不代表视频验收通过。此四卡 block 测试尚待目标服务器执行。
+`-SmokeTest` 先验证基础算子，再用合成 H3 block 运行真实四卡采样包装器、ConvRot256、分块投影、LoRA、重复采样和中断恢复。目标服务器已通过这两轮测试。真实 H3 权重和视频输出需通过后续工作流验收。
 
 ## 工作流
 
