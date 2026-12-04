@@ -25,6 +25,8 @@ Move-Item -LiteralPath 'D:\MiniMax-H3\ComfyUI\custom_nodes\ComfyUI-MiniMax-H3-TP
 
 启动脚本使用原生 CUDA allocator 及 `--cuda-device all --disable-cuda-malloc --disable-comfy-compiler`。禁用 Comfy 编译器用于避免跨四个 CUDA 设备的执行进入单设备分配图。
 
+若服务器同时装有 `ComfyUI-MultiGPU`，且堆栈在 `p2p_registry.py` 加载 `libcudart.so` 时失败，先停止 ComfyUI，再在已安装的插件目录运行 `powershell -ExecutionPolicy Bypass -File .\scripts\Start-H3TP4.ps1 -TP4Only`。本次启动只加载 TP4 自定义节点，ComfyUI 内置节点照常加载。此选项适用于官方 H3 工作流的隔离验收。
+
 `-SmokeTest` 先验证基础算子，再用合成 H3 block 运行真实四卡采样包装器、ConvRot256、分块投影、LoRA、重复采样和中断恢复。目标服务器已通过这两轮测试。真实 H3 权重和视频输出需通过后续工作流验收。
 
 ## 工作流

@@ -26,7 +26,8 @@
 - ComfyUI v0.47.0、PyTorch 2.15.0+cpu 和 comfy-kitchen 0.2.42 下，已用实际节点加载合成 ConvRot 和 LoRA 文件，并验证分片 DiT block 与官方块的解量化参考输出在误差阈值内。CUDA 通信由 CPU 测试替身提供。
 - 开发机 RTX 4050 上使用单张物理显卡、四个 CUDA stream 验证了锁页广播与重复归约。PowerShell 安装、更新和回滚已使用本地临时 Git 仓库跑通。
 - 目标服务器已通过基础算子及合成 H3 block 四卡烟测。
-- 实际 H3 checkpoint、Turbo LoRA、原工作流完整采样、视频和音频输出以及与原有 MultiGPU 插件共存均待服务器验证。当前没有实机视频验收结果。
+- Turbo LoRA、原工作流完整采样、视频和音频输出以及与原有 MultiGPU 插件共存仍待服务器验证。
+- 实际 H3 checkpoint 已加载并进入 50 层 DiT 的采样入口，四卡均分配了权重分片。首个 QKV 解量化在 `ComfyUI-MultiGPU` 的 DLPack guard 中触发 Linux `libcudart.so` 加载失败。启动脚本提供 `-TP4Only` 隔离该全局补丁，真实采样待复跑。
 
 ## 上游源码与许可
 
